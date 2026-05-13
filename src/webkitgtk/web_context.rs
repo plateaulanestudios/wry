@@ -182,18 +182,21 @@ impl WebContextExt for super::WebContext {
           body = request
             .http_body()
             .map(|s| {
-              const BUFFER_LEN: usize = 1024;
+              // Read the full body from the GInputStream. g_input_stream_read()
+              // may return fewer bytes than requested (short read) without
+              // meaning EOF — only count == 0 signals end-of-stream. The
+              // previous implementation broke on short reads, which silently
+              // truncated multipart bodies on WebKitGTK 2.52+ where the
+              // stream delivers data in sub-buffer chunks.
+              // See: https://docs.gtk.org/gio/method.InputStream.read.html
+              const BUFFER_LEN: usize = 8192;
               let mut result = Vec::new();
-              let mut buffer = vec![0; BUFFER_LEN];
+              let mut buffer = vec![0u8; BUFFER_LEN];
               while let Ok(count) = s.read(&mut buffer[..], cancellable) {
-                if count == BUFFER_LEN {
-                  result.append(&mut buffer);
-                  buffer.resize(BUFFER_LEN, 0);
-                } else {
-                  buffer.truncate(count);
-                  result.append(&mut buffer);
-                  break;
+                if count == 0 {
+                  break; // EOF
                 }
+                result.extend_from_slice(&buffer[..count]);
               }
               result
             })
